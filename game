@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Hit The Target — Simple Game</title>
+<style>
+  :root{
+    --bg:#0f1724; --card:#0b1220; --accent:#ffb703; --muted:#9aa3b2;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%; margin:0; font-family:Inter, system-ui, sans-serif; background:linear-gradient(180deg,#071127 0%, #071827 60%); color:#e6eef8}
+  .wrap{max-width:980px; margin:28px auto; padding:20px;}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  h1{font-size:20px;margin:0}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);border:none;padding:10px 14px;border-radius:8px;color:#081218;font-weight:700;cursor:pointer}
+  button.secondary{background:transparent;color:var(--accent);border:1px solid rgba(255,183,3,0.15)}
+  .panel{margin-top:18px;background:rgba(255,255,255,0.03);padding:16px;border-radius:12px;display:grid;grid-template-columns:1fr 280px;gap:16px}
+  .game-area{background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent); border-radius:10px; position:relative; min-height:420px; overflow:hidden; display:flex;align-items:center;justify-content:center}
+  .hud{position:absolute;top:8px;left:8px;display:flex;gap:8px;z-index:5}
+  .badge{background:rgba(0,0,0,0.45);padding:8px 10px;border-radius:8px;font-weight:700}
+  .target{width:72px;height:72px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff, #ffd27a 18%, #ff7b00 50%); box-shadow:0 6px 18px rgba(255,120,0,0.18); display:flex;align-items:center;justify-content:center; cursor:pointer; user-select:none; position:absolute; transform:translate(-50%,-50%) scale(1); transition:transform 0.08s linear;}
+  .target:active{transform:translate(-50%,-50%) scale(0.92)}
+  .sidebar{padding:8px;border-left:1px dashed rgba(255,255,255,0.03);display:flex;flex-direction:column;gap:12px}
+  .small{font-size:13px;color:var(--muted)}
+  .big{font-size:28px;font-weight:800}
+  .settings{display:flex;flex-direction:column;gap:8px}
+  label{font-size:13px;color:var(--muted)}
+  input[type="range"]{width:100%}
+  footer{margin-top:14px;color:var(--muted);font-size:13px;text-align:center}
+  @media(max-width:880px){
+    .panel{grid-template-columns:1fr}
+    .sidebar{order:2;border-left:none;border-top:1px dashed rgba(255,255,255,0.03);padding-top:12px}
+    .game-area{min-height:360px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Hit The Target 🎯 — Simple Game</h1>
+    <div class="controls">
+      <button id="startBtn">Start Game</button>
+      <button id="resetBest" class="secondary">Reset Best</button>
+    </div>
+  </header>
+
+  <div class="panel">
+    <div class="game-area" id="gameArea" aria-label="Game area">
+      <div class="hud">
+        <div class="badge">Time: <span id="time">30</span>s</div>
+        <div class="badge">Score: <span id="score">0</span></div>
+      </div>
+
+      <!-- target -->
+      <div id="target" class="target" style="left:50%;top:50%;"> 
+        <div style="font-weight:900;color:#301502;font-size:18px;">GO</div>
+      </div>
+    </div>
+
+    <aside class="sidebar">
+      <div>
+        <div class="small">Best score</div>
+        <div class="big" id="bestScore">0</div>
+      </div>
+
+      <div class="settings">
+        <label>Game length (seconds): <strong id="lenLabel">30</strong></label>
+        <input id="gameLength" type="range" min="10" max="90" value="30" />
+        <label>Target size (px): <strong id="sizeLabel">72</strong></label>
+        <input id="targetSize" type="range" min="32" max="120" value="72" />
+        <label>Difficulty (speed): <strong id="speedLabel">1.0</strong></label>
+        <input id="speedRange" type="range" min="0.5" max="3.0" step="0.1" value="1" />
+      </div>
+
+      <div class="small">
+        Tap or click the target to score. It moves each hit and every second. Score is saved locally.
+      </div>
+    </aside>
+  </div>
+
+  <footer>Made for you — save as <kbd>index.html</kbd> and open in your browser.</footer>
+</div>
+
+<script>
+(function(){
+  const startBtn = document.getElementById('startBtn');
+  const resetBest = document.getElementById('resetBest');
+  const timeEl = document.getElementById('time');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('bestScore');
+  const target = document.getElementById('target');
+  const gameArea = document.getElementById('gameArea');
+  const lenInput = document.getElementById('gameLength');
+  const lenLabel = document.getElementById('lenLabel');
+  const sizeInput = document.getElementById('targetSize');
+  const sizeLabel = document.getElementById('sizeLabel');
+  const speedInput = document.getElementById('speedRange');
+  const speedLabel = document.getElementById('speedLabel');
+
+  let gameLength = parseInt(lenInput.value,10);
+  let targetSize = parseInt(sizeInput.value,10);
+  let speedFactor = parseFloat(speedInput.value);
+
+  // state
+  let timeLeft = gameLength, score = 0, best = 0;
+  let timerId = null, moveInterval = null;
+  let running = false;
+
+  // load best
+  try{ best = parseInt(localStorage.getItem('hit_best')||'0',10) }catch(e){ best = 0 }
+  bestEl.textContent = best;
+
+  // update labels
+  function updateLabels(){
+    lenLabel.textContent = gameLength;
+    sizeLabel.textContent = targetSize;
+    target.style.width = target.style.height = targetSize+'px';
+    speedLabel.textContent = speedFactor.toFixed(1);
+  }
+  updateLabels();
+
+  function randomPosition() {
+    const rect = gameArea.getBoundingClientRect();
+    const padding = targetSize / 2 + 6;
+    const x = Math.random() * (rect.width - padding*2) + padding;
+    const y = Math.random() * (rect.height - padding*2) + padding;
+    return {x, y};
+  }
+
+  function moveTarget(animate=true) {
+    const pos = randomPosition();
+    target.style.transition = animate ? 'left 0.25s ease, top 0.25s ease' : 'none';
+    target.style.left = pos.x + 'px';
+    target.style.top = pos.y + 'px';
+  }
+
+  function startGame(){
+    if(running) return;
+    running = true;
+    score = 0;
+    timeLeft = gameLength;
+    scoreEl.textContent = score;
+    timeEl.textContent = timeLeft;
+    startBtn.textContent = 'Playing...';
+    startBtn.disabled = true;
+
+    moveTarget(false);
+    // move occasionally
+    const baseMs = 1200 / speedFactor;
+    moveInterval = setInterval(()=> {
+      // also make it move a bit every tick
+      moveTarget();
+    }, Math.max(350, baseMs));
+
+    timerId = setInterval(()=>{
+      timeLeft--;
+      timeEl.textContent = timeLeft;
+      // every second also nudge
+      moveTarget();
+      if(timeLeft <= 0) endGame();
+    }, 1000);
+  }
+
+  function endGame(){
+    running = false;
+    clearInterval(timerId);
+    clearInterval(moveInterval);
+    startBtn.disabled = false;
+    startBtn.textContent = 'Start Game';
+    if(score > best){
+      best = score;
+      bestEl.textContent = best;
+      try{ localStorage.setItem('hit_best', String(best)) }catch(e){}
+    }
+    // small flash animation to show result
+    target.style.transition = 'transform 0.2s ease';
+    target.style.transform = 'translate(-50%,-50%) scale(1.08)';
+    setTimeout(()=> target.style.transform = 'translate(-50%,-50%) scale(1)', 250);
+  }
+
+  // clicking target
+  function hit(){
+    if(!running) return;
+    score++;
+    scoreEl.textContent = score;
+    // speed up slightly every few points
+    if(score % 4 === 0) {
+      speedFactor = Math.min(3.0, speedFactor + 0.08);
+      speedInput.value = speedFactor.toFixed(1);
+      speedLabel.textContent = speedFactor.toFixed(1);
+      // reset moveInterval with new speed
+      clearInterval(moveInterval);
+      const baseMs = 1200 / speedFactor;
+      moveInterval = setInterval(()=> moveTarget(), Math.max(300, baseMs));
+    }
+    // small scale pop
+    target.style.transform = 'translate(-50%,-50%) scale(0.86)';
+    setTimeout(()=> target.style.transform = 'translate(-50%,-50%) scale(1)', 80);
+    moveTarget();
+  }
+
+  // event listeners
+  target.addEventListener('click', hit);
+  target.addEventListener('touchstart', (e)=>{
+    e.preventDefault();
+    hit();
+  }, {passive:false});
+
+  startBtn.addEventListener('click', startGame);
+  resetBest.addEventListener('click', ()=>{
+    best = 0; bestEl.textContent = 0;
+    try{ localStorage.removeItem('hit_best') }catch(e){}
+  });
+
+  // settings change
+  lenInput.addEventListener('input', ()=> {
+    gameLength = parseInt(lenInput.value,10);
+    lenLabel.textContent = gameLength;
+  });
+  sizeInput.addEventListener('input', ()=> {
+    targetSize = parseInt(sizeInput.value,10);
+    sizeLabel.textContent = targetSize;
+    target.style.width = target.style.height = targetSize + 'px';
+  });
+  speedInput.addEventListener('input', ()=> {
+    speedFactor = parseFloat(speedInput.value);
+    speedLabel.textContent = speedFactor.toFixed(1);
+  });
+
+  // initial placement (center)
+  function init(){
+    // set absolute coords so movement can set left/top pixels
+    target.style.left = (gameArea.clientWidth/2) + 'px';
+    target.style.top = (gameArea.clientHeight/2) + 'px';
+    target.style.position = 'absolute';
+    updateLabels();
+  }
+  window.addEventListener('resize', ()=> {
+    if(!running) moveTarget(false);
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>
